@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUp, Check, ChevronLeft, ChevronRight, Download, Grid2X2, Maximize, Minimize, RefreshCw, Share2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useDialogLifecycle } from './Lightbox';
 import { photoRows } from '../utils/photo-layout';
-import { originalDownloadUrl, sourcePhotoUrl, zoneramaUrl } from '../utils/zonerama-url';
+import { originalDownloadUrl, photoImageUrl, sourcePhotoUrl, zoneramaUrl } from '../utils/zonerama-url';
 import './live-album.css';
 import PhotoSaveDialog from './PhotoSaveDialog';
+import { refreshMotion } from '../utils/kit';
 
 function Photograph({ photo, name, albumId, preview = false, eager = false }) {
   const [failed, setFailed] = useState('');
@@ -79,8 +80,11 @@ export default function LiveAlbum({ id, onBack }) {
     document.addEventListener('visibilitychange', visible);
     return () => { clearTimeout(initial); clearInterval(timer); document.removeEventListener('visibilitychange', visible); const active = request.current; request.current = null; active?.abort(); saveController.current?.abort(); };
   }, [load]);
-  useEffect(() => { if (album) document.title = `${album.name} — 302 Edits`; }, [album]);
+  useEffect(() => { if (album) document.title = `${album.name}: sports photographs by 302 Edits`; }, [album]);
   const hasAlbum = Boolean(album);
+  useEffect(() => { if (hasAlbum) refreshMotion(); }, [hasAlbum]);
+  // the hero frame: a landscape photograph a third of the way into the game, else the first frame
+  const lead = useMemo(() => { const wide = album?.photos.filter(photo => photo.width > photo.height) || []; return wide[Math.floor(wide.length / 3)] || album?.photos[0]; }, [album]);
   useEffect(() => {
     const element = grid.current;
     if (!element) return;
@@ -124,26 +128,47 @@ export default function LiveAlbum({ id, onBack }) {
     try { await navigator.clipboard.writeText(window.location.href); setShareMessage('Collection link copied.'); }
     catch { setShareMessage('Copy the collection link from your address bar.'); }
   }
-  return <main className="collection-page" id="collection-top">
-    <section className="collection-intro live-width"><button className="collection-back" onClick={onBack}><ArrowLeft size={16} />All collections</button>
-      <div className="collection-title"><h1 className={album?.name.length > 30 ? 'long-title' : undefined}>{album?.name || (busy ? 'Into the moment.' : 'Collection unavailable.')}</h1><button className="collection-share" onClick={share}><Share2 size={16} />Share collection</button></div>
-      <div className="collection-details">{album && <><span>{album.dateLabel}</span><span>{album.photos.length} photographs</span><span>{album.downloadable ? 'Downloads available' : 'Viewing collection'}</span></>}<span role="status">{shareMessage}</span></div>
+  const count = album?.photos.length || 0;
+  return <main id="top" className="collection">
+    <section className="hero hero--film" data-enter aria-labelledby="game-h">
+      <div className="wrap"><div className="hero-text hero__in">
+        <div className="hero__media hero__fill">
+          {lead ? <img src={lead.width > lead.height ? photoImageUrl(lead.id) : lead.previewUrl} srcSet={lead.width > lead.height ? `${photoImageUrl(lead.id, 960, 640)} 960w, ${photoImageUrl(lead.id, 1280, 853)} 1280w, ${photoImageUrl(lead.id)} 1920w` : undefined} sizes="(max-width: 639px) 150vh, (max-width: 1023px) 170vh, 1280px" alt={`${album.name}, photograph ${photoNumbers.get(lead.id)}`} width={lead.width} height={lead.height} fetchPriority="high" /> : <span className="collection-hero-wait" aria-hidden="true" />}
+          <div className="hero__over">
+            <div>
+              <h1 id="game-h">{album?.name || (busy ? 'Loading the game' : 'This game could not load')}</h1>
+              <p className="hero__lead">{album ? `${count} photographs from ${album.dateLabel || 'the archive'}. Open any frame full screen${album.downloadable ? ' or download the original' : ''}.` : 'The photographs come straight from the 302 Edits archive on Zonerama.'}</p>
+              <div className="btn-row">
+                <a className="btn btn--primary" href="#photos">{album ? `See all ${count} photographs` : 'See the photographs'}<svg className="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path className="m-arrow__stem" d="M1 6h8" /><path className="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5" /></svg></a>
+                <button type="button" className="btn btn--secondary" onClick={share}><Share2 size={16} aria-hidden="true" />Share this game</button>
+              </div>
+              <p className="collection-share-note t-small" role="status">{shareMessage}</p>
+            </div>
+          </div>
+        </div>
+      </div></div>
     </section>
-    <div className="collection-toolbar"><div className="live-width"><p>{album ? 'Open a photo to view or download.' : 'Loading photographs…'}</p><div><button className={compact ? 'is-active' : ''} aria-label="Compact photo layout" aria-pressed={compact} onClick={() => setCompact(value => !value)}><Grid2X2 size={17} /><span>{compact ? 'Compact' : 'Comfortable'}</span></button><button aria-label="Refresh photographs" onClick={load} disabled={busy}><RefreshCw size={16} className={busy ? 'live-spinning' : ''} /></button></div></div></div>
-    {error && <div className="collection-notice live-width" role="alert"><p>{error}</p><button onClick={load} disabled={busy}>Try again <RefreshCw size={15} /></button></div>}
-    {downloadError && !viewerId && <div className="collection-notice live-width" role="alert">{downloadError}</div>}
-    {!album && busy && <div className="collection-loading live-width" role="status"><div /><div /><div /><span className="sr-only">Loading photographs</span></div>}
-    {album && <><section ref={grid} className="collection-photos live-width" aria-label="Photographs"><div className="collection-rows">{rows.map(row => <div className="collection-row" key={row.photos[0].id} style={{ height: row.height, gap: width < 600 ? 8 : 12 }}>{row.photos.map((photo, rowIndex) => {
-      const number = photoNumbers.get(photo.id);
-      return <article className="collection-frame" key={photo.id} style={{ width: row.height * photo.width / photo.height, '--arrival': `${Math.min(rowIndex, 3) * 70}ms` }}>
-        <button className="collection-open" onClick={() => { setDownloadError(''); setViewerId(photo.id); }} aria-label={`Maximize photograph ${number}`}><Photograph photo={photo} eager={number <= 6} name={`${album.name}, photograph ${number}`} /><span className="collection-frame-expand" aria-hidden="true"><Maximize size={18} /></span></button>
-        {album.downloadable && <button className="collection-frame-download" aria-label={`Download photograph ${number}`} onClick={() => download(photo)} disabled={saving}><Download size={17} /></button>}
-      </article>;
-    })}</div>)}</div></section>
-      {!album.photos.length && <div className="live-empty"><h2>This collection is waiting for its first photograph.</h2><p>New photographs will appear here automatically.</p></div>}
-      <div ref={sentinel} className="collection-end live-width">{limit < album.photos.length ? <><p>{Math.min(limit, album.photos.length)} of {album.photos.length} photographs</p><button onClick={() => setLimit(value => value + 24)}>Continue exploring <ArrowRight size={16} /></button></> : <><Check size={20} /><p>All {album.photos.length} photographs</p><button onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>Back to top <ArrowUp size={16} /></button></>}</div>
-    </>}
-    <div className="collection-bottom live-width"><button onClick={onBack}><ArrowLeft size={17} />All collections</button><p>Updated from Zonerama</p></div>
+    <section className="section photos" id="photos" aria-labelledby="photos-h">
+      <div className="wrap">
+        <div className="section-head section-head--row">
+          <div><h2 id="photos-h">{album ? `All ${count} photographs` : 'The photographs'} {album?.dateLabel && <span className="muted">{album.dateLabel}</span>}</h2></div>
+          <div className="photos__tools"><button type="button" className="btn btn--secondary" onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />All games</button><button type="button" className="btn btn--secondary" aria-pressed={compact} onClick={() => setCompact(value => !value)}><Grid2X2 size={16} aria-hidden="true" />Compact layout</button><button type="button" className="btn btn--secondary" aria-label="Refresh photographs" onClick={load} disabled={busy}><RefreshCw size={16} className={busy ? 'is-spinning' : ''} aria-hidden="true" /></button></div>
+        </div>
+        {error && <div className="collection-notice" role="alert"><p>{error}</p><button type="button" className="btn btn--secondary" onClick={load} disabled={busy}>Try again <RefreshCw size={15} aria-hidden="true" /></button></div>}
+        {downloadError && !viewerId && <div className="collection-notice" role="alert">{downloadError}</div>}
+        {!album && busy && <div className="collection-loading" role="status"><div /><div /><div /><span className="sr-only">Loading photographs</span></div>}
+        {album && <><div ref={grid} className="collection-photos"><div className="collection-rows">{rows.map(row => <div className="collection-row" key={row.photos[0].id} style={{ height: row.height, gap: width < 600 ? 8 : 12 }}>{row.photos.map((photo, rowIndex) => {
+          const number = photoNumbers.get(photo.id);
+          return <article className="collection-frame" key={photo.id} style={{ width: row.height * photo.width / photo.height, '--arrival': `${Math.min(rowIndex, 3) * 70}ms` }}>
+            <button className="collection-open" onClick={() => { setDownloadError(''); setViewerId(photo.id); }} aria-label={`Maximize photograph ${number}`}><Photograph albumId={id} photo={photo} eager={number <= 6} name={`${album.name}, photograph ${number}`} /><span className="collection-frame-expand" aria-hidden="true"><Maximize size={18} /></span></button>
+            {album.downloadable && <button className="collection-frame-download" aria-label={`Download photograph ${number}`} onClick={() => download(photo)} disabled={saving}><Download size={17} /></button>}
+          </article>;
+        })}</div>)}</div></div>
+          {!album.photos.length && <div className="archive__empty"><h3>This game is waiting for its first photograph</h3><p className="muted">New photographs appear here automatically.</p></div>}
+          <div ref={sentinel} className="collection-end">{limit < album.photos.length ? <><p>{Math.min(limit, album.photos.length)} of {album.photos.length} photographs</p><button type="button" className="btn btn--secondary" onClick={() => setLimit(value => value + 24)}>Show more photographs <ArrowRight size={16} aria-hidden="true" /></button></> : <><Check size={20} aria-hidden="true" /><p>All {album.photos.length} photographs</p><button type="button" className="btn btn--secondary" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>Back to top <ArrowUp size={16} aria-hidden="true" /></button></>}</div>
+        </>}
+      </div>
+    </section>
     {viewerId && album?.photos.some(photo => photo.id === viewerId) && <Viewer albumId={id} photos={album.photos} photoId={viewerId} onChange={setViewerId} onClose={() => setViewerId(null)} onDownload={download} downloadable={album.downloadable} saving={saving} downloadError={downloadError} albumName={album.name} />}
     {savePhoto && album?.downloadable && <PhotoSaveDialog photo={savePhoto} albumId={id} onClose={() => setSavePhoto(null)} />}
   </main>;

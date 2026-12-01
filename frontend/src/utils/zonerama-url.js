@@ -20,3 +20,7 @@ export function originalDownloadUrl(photoId) {
   return staticSnapshot ? `https://eu.zonerama.com/Download/Photo/?id=${photoId}&original=true` : '';
 }
 
+
+export function photoImageUrl(photoId, width = 1920, height = 1280) {
+  return `https://eu.zonerama.com/social/img/photo/${encodeURIComponent(photoId)}?width=${width}&height=${height}`;
+}

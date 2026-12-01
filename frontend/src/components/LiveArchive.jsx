@@ -1,20 +1,44 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Camera, Palette, RefreshCw, Search, X } from 'lucide-react';
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, Palette, RefreshCw, Search, X } from 'lucide-react';
 import './live-archive.css';
 const LiveAlbum = lazy(() => import('./LiveAlbum'));
-import { isStaticSnapshot, siteHome, zoneramaUrl } from '../utils/zonerama-url';
+import { isStaticSnapshot, photoImageUrl as photoUrl, siteHome, zoneramaUrl } from '../utils/zonerama-url';
+import { momentsSettled, mountMoments, refreshMotion } from '../utils/kit';
+/* type: service · site-kind other
+   deal: hero film (no film: the frame holds the newest game's photograph, no play disc), nav-centre, close-type,
+   footer-dark, rhythm surface-pairs, buttons block, mark: the client's own logo
+   palette olive-on-bone, type Schibsted Grotesk; moments photo-chapters (#games) and picture-develops (#approach) */
 const source = 'https://eu.zonerama.com/302Edits/2037673';
 const interval = 5 * 60 * 1000;
 const archiveCacheKey = '302edits.archive.v1';
-const manifesto = 'A match is more than the result. It is pressure, release, recovery, and the glance before the whistle. 302 Edits keeps the seconds that make the score matter.';
+// two screens of tiles at the first look: five rows of two on a phone, five of three on a tablet, three or four of four
+const pageSize = window.matchMedia('(max-width: 639px)').matches ? 10 : window.matchMedia('(max-width: 1023px)').matches ? 15 : window.matchMedia('(max-width: 1279px)').matches ? 12 : 16;
 const themes = [
-  { id: 'paper', name: 'Paper', colors: ['#f1f1ef', '#e5e5e1', '#1c1c1c'] },
-  { id: 'stone', name: 'Stone', colors: ['#dedbd3', '#cbc7bc', '#24231f'] },
-  { id: 'sage', name: 'Sage', colors: ['#dfe6dd', '#cbd6ca', '#17221a'] },
-  { id: 'midnight', name: 'Midnight', colors: ['#11161e', '#1e2631', '#edf0ec'] },
-  { id: 'carbon', name: 'Charcoal', colors: ['#242424', '#303030', '#f1f1ef'] },
-  { id: 'forest', name: 'Forest', colors: ['#101a14', '#1c2921', '#edf0ec'] },
+  { id: 'sage', name: 'Olive', colors: ['#ecebe7', '#e1dfd9', '#38450f'] },
+  { id: 'paper', name: 'Paper', colors: ['#f2f1ed', '#e5e4df', '#1c1c1a'] },
+  { id: 'stone', name: 'Stone', colors: ['#e2ddd3', '#d3cdc1', '#2b2822'] },
+  { id: 'midnight', name: 'Midnight', colors: ['#11161e', '#1c2430', '#e8ecf1'] },
+  { id: 'carbon', name: 'Charcoal', colors: ['#1f1f1e', '#2b2b29', '#efeee9'] },
+  { id: 'forest', name: 'Forest', colors: ['#131b15', '#1d2820', '#e7ece4'] },
 ];
+// The photographer's selects; each links to its game. Fixed, so the moments can own their markup.
+const hero = { album: '17062365', photo: '678488952', alt: 'A soccer player in a maroon kit strikes the ball on a turf field in evening light' };
+const chapters = [
+  { album: '16333720', photo: '667937189', title: 'Field hockey, Sep 14', text: 'A forward drives the ball up the wing past the clubhouse. One of 117 frames from FHOCK 9.15.26.', alt: 'Two field hockey players chase the ball past a brick clubhouse' },
+  { album: '15733873', photo: '642877631', title: 'Girls lacrosse, May 19', text: 'A slow shutter keeps the runner sharp and lets the field stream past. One of 199 frames.', alt: 'Girls lacrosse players sprint across the field, the background streaked by a panning shot' },
+  { album: '15733528', photo: '642839631', title: 'Boys lacrosse, Apr 22', text: 'The sideline in the last light, a minute before the whistle. One of 160 frames from LAX 4.21.', alt: 'Lacrosse players in helmets gather on the sideline in low golden light' },
+  { album: '15733518', photo: '642836671', title: 'Soccer, Apr 21', text: 'Two players reach the ball at the same moment, low sun behind the trees. One of 76 frames.', alt: 'Two soccer players compete for the ball in low evening sun' },
+];
+const develop = { album: '15733528', photo: '642841260', alt: 'A lacrosse player carries the ball upfield, the stands streaked behind him by a panning shot' };
+const albumHref = id => `?collection=${id}`;
+// a phone gets the half-size file; Zonerama scales to any box
+const wideSet = id => `${photoUrl(id, 960, 640)} 960w, ${photoUrl(id, 1280, 853)} 1280w, ${photoUrl(id, 1920, 1280)} 1920w`;
+// the frames crop to the screen's shape on a phone and tablet, so the file follows the height there
+const wideSizes = '(max-width: 639px) 150vh, (max-width: 1023px) 170vh, 1280px';
+const coverSet = cover => `${cover.replace(/width=\d+&height=\d+/, 'width=500&height=380')} 500w, ${cover} 1000w`;
+const coverSizes = '(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw';
+const year = new Date().getFullYear();
+
 function readArchiveCache() {
   try {
     const data = JSON.parse(sessionStorage.getItem(archiveCacheKey));
@@ -24,30 +48,75 @@ function readArchiveCache() {
 function writeArchiveCache(data) {
   try { sessionStorage.setItem(archiveCacheKey, JSON.stringify(data)); } catch { /* Caching is an optional enhancement. */ }
 }
-function Cover({ album, eager = false, decorative = false }) {
-  const [failedUrl, setFailedUrl] = useState('');
-  const [loaded, setLoaded] = useState(false);
-  return failedUrl === album.cover ? <span className="live-cover-fallback" aria-hidden={decorative || undefined}><Camera size={32} />Preview unavailable</span> : <img className={`live-cover${loaded ? ' is-loaded' : ''}`} src={album.cover} alt={decorative ? '' : `${album.name} contact sheet`} width="1600" height="800" loading={eager ? 'eager' : 'lazy'} fetchPriority={eager ? 'high' : undefined} decoding="async" referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => setFailedUrl(album.cover)} />;
+function Cover({ album, sizes = coverSizes }) {
+  const [failed, setFailed] = useState(false);
+  return failed
+    ? <span className="game-tile__fallback" aria-hidden="true">{album.category}</span>
+    : <img src={album.cover} srcSet={coverSet(album.cover)} sizes={sizes} alt={`${album.name} contact sheet`} width="1000" height="760" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
+function Arrow() {
+  return <svg className="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path className="m-arrow__stem" d="M1 6h8" /><path className="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5" /></svg>;
+}
+function Moment({ children, ...props }) {
+  const ref = useRef(null);
+  useEffect(() => mountMoments(ref.current), []);
+  return <section ref={ref} {...props}>{children}</section>;
+}
+// memo with no changing props: once a moment has moved these nodes, React never touches them again
+const Chapters = memo(function Chapters({ open }) {
+  return <Moment className="section" id="games" data-moment="photo-chapters" aria-labelledby="games-h">
+    <div className="wrap mo-ph">
+      <div className="mo-ph__head"><h2 id="games-h">Four sports, one camera</h2><p>Field hockey, lacrosse and soccer from this year’s home games, each frame a click from its full game.</p></div>
+      <ol className="mo-ph__list">{chapters.map(chapter => <li className="mo-ph__ch" key={chapter.photo}>
+        <figure className="mo-ph__pic"><img src={photoUrl(chapter.photo)} srcSet={wideSet(chapter.photo)} sizes={wideSizes} alt={chapter.alt} width="1920" height="1280" loading={chapter === chapters[0] ? undefined : "lazy"} decoding="async" /></figure>
+        <h3>{chapter.title}</h3>
+        <p>{chapter.text} <a className="link" href={albumHref(chapter.album)} onClick={event => open(event, chapter.album)}>Open the game</a></p>
+      </li>)}</ol>
+    </div>
+  </Moment>;
+});
+const Approach = memo(function Approach() {
+  return <Moment className="section" id="approach" aria-labelledby="approach-h">
+    <div className="wrap">
+      <div className="grid">
+        <div className="span-5 approach__text">
+          <h2 id="approach-h">About 302 Edits</h2>
+          <p className="t-lead">One photographer at the home games, shooting the warm-ups, the play, the bench and the handshake after. Every game keeps all of its frames, in the order they were shot.</p>
+          <p className="muted">Each photograph opens full screen and downloads as the original file, free for players, families and teams.</p>
+          <a className="link" href={source} target="_blank" rel="noopener noreferrer">See the archive on Zonerama</a>
+        </div>
+        <figure className="develop span-7 start-6" data-moment="picture-develops"><img src={photoUrl(develop.photo, 1600, 1067)} srcSet={`${photoUrl(develop.photo, 960, 640)} 960w, ${photoUrl(develop.photo, 1600, 1067)} 1600w`} sizes="(max-width: 1023px) 100vw, 840px" alt={develop.alt} width="1600" height="1067" decoding="async" /></figure>
+      </div>
+    </div>
+  </Moment>;
+});
+
 export default function LiveArchive({ mode, onAppearanceChange }) {
   const [collectionId, setCollectionId] = useState(() => new URLSearchParams(window.location.search).get('collection') || '');
   const archiveScroll = useRef(0);
   const previousCollectionId = useRef(collectionId);
-  const pendingArchiveAnchor = useRef(!collectionId && window.location.hash === '#collections');
-  const site = useRef(null);
+  const pendingAnchor = useRef(collectionId ? '' : window.location.hash.slice(1));
   const themePicker = useRef(null);
+  const nav = useRef(null);
   const [themeOpen, setThemeOpen] = useState(false);
-  const [dispatchIndex, setDispatchIndex] = useState(0);
-  function navigateCollection(id = '') {
-    if (!collectionId) archiveScroll.current = window.scrollY;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const navigateCollection = useCallback((id = '') => {
+    if (!new URLSearchParams(window.location.search).get('collection')) archiveScroll.current = window.scrollY;
     const url = new URL(window.location.href);
     if (id) url.searchParams.set('collection', id); else url.searchParams.delete('collection');
     url.searchParams.delete('photo');
     url.hash = '';
     window.history.pushState({}, '', url); setCollectionId(id);
-  }
-  function openCollection(event, id) {
-    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigateCollection(id); }
+  }, []);
+  // stable, so the memoised moment sections never re-render
+  const openCollection = useCallback((event, id) => {
+    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); setMenuOpen(false); navigateCollection(id); }
+  }, [navigateCollection]);
+  function toArchive(event) {
+    setMenuOpen(false);
+    if (!collectionId) return;
+    pendingAnchor.current = new URL(event.currentTarget.href).hash.slice(1);
+    openCollection(event, '');
   }
   useEffect(() => {
     const pop = () => setCollectionId(new URLSearchParams(window.location.search).get('collection') || '');
@@ -62,15 +131,16 @@ export default function LiveArchive({ mode, onAppearanceChange }) {
     const previous = previousCollectionId.current;
     previousCollectionId.current = collectionId;
     if (previous !== collectionId || collectionId) window.scrollTo({ top: collectionId ? 0 : archiveScroll.current, behavior: 'instant' });
-    if (!collectionId) document.title = '302 Edits — The moment stays';
+    if (!collectionId) document.title = '302 Edits: sports photographs from every game';
   }, [collectionId]);
+  useEffect(() => { if (!collectionId) refreshMotion(); }, [collectionId]);
   const [archive, setArchive] = useState(readArchiveCache);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All');
   const [sort, setSort] = useState('source');
-  const [limit, setLimit] = useState(18);
+  const [limit, setLimit] = useState(pageSize);
   const request = useRef(null);
   const load = useCallback(async () => {
     if (request.current) return;
@@ -88,7 +158,6 @@ export default function LiveArchive({ mode, onAppearanceChange }) {
     finally { clearTimeout(timeout); if (request.current === controller) { request.current = null; setBusy(false); } }
   }, []);
   useEffect(() => {
-    document.title = '302 Edits — The moment stays';
     let active = true;
     queueMicrotask(() => { if (active) load(); });
     const timer = setInterval(() => { if (!document.hidden) load(); }, interval);
@@ -97,6 +166,8 @@ export default function LiveArchive({ mode, onAppearanceChange }) {
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', visible); const current = request.current; request.current = null; current?.abort(); };
   }, [load]);
   useEffect(() => { document.documentElement.dataset.theme = mode; }, [mode]);
+  // the kit's checkers wait on this, as they do for system.js on a static page
+  useEffect(() => { if (archive) document.documentElement.dataset.ready = '1'; }, [archive]);
   useEffect(() => {
     if (!themeOpen) return;
     const close = event => {
@@ -108,6 +179,15 @@ export default function LiveArchive({ mode, onAppearanceChange }) {
     document.addEventListener('keydown', close);
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
   }, [themeOpen]);
+  useEffect(() => {
+    document.body.classList.toggle('nav-locked', menuOpen);
+    if (!menuOpen) return;
+    const close = event => { if (event.key === 'Escape') { setMenuOpen(false); nav.current?.querySelector('.nav__toggle')?.focus(); } };
+    const wide = window.matchMedia('(min-width: 1024px)');
+    const reset = event => { if (event.matches) setMenuOpen(false); };
+    document.addEventListener('keydown', close); wide.addEventListener('change', reset);
+    return () => { document.removeEventListener('keydown', close); wide.removeEventListener('change', reset); document.body.classList.remove('nav-locked'); };
+  }, [menuOpen]);
   const albums = archive?.albums || [];
   const categories = ['All', ...new Set(albums.map(album => album.category))];
   const filtered = useMemo(() => {
@@ -116,105 +196,127 @@ export default function LiveArchive({ mode, onAppearanceChange }) {
     return items;
   }, [archive, category, query, sort]);
   const photoCount = albums.reduce((total, album) => total + album.photoCount, 0);
-  const featured = albums[0];
-  const bento = albums.slice(0, 4);
-  const dispatches = albums.slice(0, 5);
-  const safeDispatchIndex = dispatches.length ? dispatchIndex % dispatches.length : 0;
-  const activeDispatch = dispatches[safeDispatchIndex] || featured;
-  const marqueeItems = categories.slice(1);
-  useLayoutEffect(() => {
-    if (!archive || collectionId || !pendingArchiveAnchor.current) return;
-    pendingArchiveAnchor.current = false;
-    document.getElementById('collections')?.scrollIntoView({ behavior: 'instant', block: 'start' });
-  }, [archive, collectionId]);
+  const latest = albums.slice(0, 4);
+  const newest = albums.find(album => album.id === hero.album) || albums[0];
+  // a passive effect runs after the sections' own, so the moments they mount are counted before the jump
   useEffect(() => {
-    const root = site.current;
-    if (collectionId || !root || !archive) return undefined;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const coarsePointer = window.matchMedia('(pointer: coarse)');
-    let disposed = false;
-    let context = null;
-    let generation = 0;
-    const clear = () => { context?.revert(); context = null; };
-    const enhance = async () => {
-      const current = ++generation;
-      clear();
-      if (reducedMotion.matches || coarsePointer.matches) return;
-      const [{ default: gsap }, { ScrollTrigger }] = await Promise.all([import('gsap'), import('gsap/ScrollTrigger')]);
-      if (disposed || reducedMotion.matches || coarsePointer.matches || current !== generation) return;
-      gsap.registerPlugin(ScrollTrigger);
-      context = gsap.context(() => {
-        gsap.utils.toArray('.live-motion-image').forEach(element => {
-          gsap.timeline({ scrollTrigger: { trigger: element, start: 'top 94%', end: 'bottom 6%', scrub: 0.7 } })
-            .fromTo(element, { scale: 0.82, opacity: 0.35, filter: 'brightness(0.55)' }, { scale: 1, opacity: 1, filter: 'brightness(1)', duration: 0.45, ease: 'none' })
-            .to(element, { scale: 0.96, opacity: 0.22, filter: 'brightness(0.48)', duration: 0.55, ease: 'none' });
-        });
-        const words = gsap.utils.toArray('.live-manifesto-word');
-        if (words.length) gsap.fromTo(words, { opacity: 0.1 }, { opacity: 1, stagger: 0.035, ease: 'none', scrollTrigger: { trigger: '.live-manifesto-statement', start: 'top 78%', end: 'bottom 42%', scrub: 0.8 } });
-      }, root);
-    };
-    const update = () => { enhance().catch(() => clear()); };
-    update();
-    reducedMotion.addEventListener('change', update);
-    coarsePointer.addEventListener('change', update);
-    return () => { disposed = true; generation++; reducedMotion.removeEventListener('change', update); coarsePointer.removeEventListener('change', update); clear(); };
-  }, [collectionId, archive]);
-  function filter(setter, value) { setter(value); setLimit(18); }
-  return <div className="live-site" ref={site}>
-    <a className="skip-link" href={collectionId ? "#collection-top" : "#collections"}>Skip to collections</a>
-    <header className="live-header live-width" data-loading={busy || undefined}>
-      <a className="live-brand" href={siteHome()} onClick={event => openCollection(event, '')} aria-label="302 Edits home"><span>302</span><span>Edits</span></a>
-      <nav aria-label="Main navigation"><a className="live-work-link" href={collectionId ? `${siteHome()}#collections` : "#collections"} onClick={event => { if (collectionId) openCollection(event, ''); }}>Work{albums.length ? ` (${albums.length})` : ''}</a>
-        <div className="live-nav-actions"><a className="live-source-link" href={source} target="_blank" rel="noopener noreferrer">Full archive <ArrowUpRight size={15} /></a>
-          <div className="live-theme-wrap" ref={themePicker}><button className="live-theme" aria-label="Choose site theme" aria-expanded={themeOpen} onClick={() => setThemeOpen(value => !value)}><Palette size={19} /><span>Theme</span></button>{themeOpen && <div className="live-theme-panel" aria-label="Site themes"><p>Choose a theme</p><div>{themes.map(theme => <button key={theme.id} className={mode === theme.id ? 'is-active' : ''} aria-pressed={mode === theme.id} onClick={() => { onAppearanceChange(theme.id); setThemeOpen(false); }}><span className="live-theme-swatch" aria-hidden="true" style={{ '--swatch-bg': theme.colors[0], '--swatch-surface': theme.colors[1], '--swatch-ink': theme.colors[2] }}><i /><i /><i /></span><strong>{theme.name}</strong></button>)}</div></div>}</div>
-        </div></nav>
+    if (!archive || collectionId || !pendingAnchor.current) return;
+    const id = pendingAnchor.current;
+    pendingAnchor.current = '';
+    momentsSettled().then(() => document.getElementById(id)?.scrollIntoView({ behavior: 'instant', block: 'start' }));
+  }, [archive, collectionId]);
+  function filter(setter, value) { setter(value); setLimit(pageSize); }
+  const archiveHref = collectionId ? `${siteHome()}#collections` : '#collections';
+  const games = archive ? `${albums.length} games and ${photoCount.toLocaleString('en-US')} photographs` : 'Every game';
+  return <>
+    <header className={`nav nav--centre${menuOpen ? ' is-open' : ''}`} ref={nav}>
+      <div className="wrap nav__bar">
+        <a className="skip-link" href={collectionId ? '#photos' : '#collections'}>Skip to the games</a>
+        <a className="nav__logo" href={siteHome()} onClick={event => openCollection(event, '')} aria-label="302 Edits home"><span className="logo-mark" aria-hidden="true" /></a>
+        <nav className="nav__links" aria-label="Main">
+          <div className="nav__item"><a className="nav__link" href={collectionId ? `${siteHome()}#latest` : '#latest'} onClick={toArchive}>Latest</a></div>
+          <div className="nav__item"><a className="nav__link" href={archiveHref} onClick={toArchive}>All games</a></div>
+          <div className="nav__item"><a className="nav__link" href={collectionId ? `${siteHome()}#approach` : '#approach'} onClick={toArchive}>About</a></div>
+        </nav>
+        <div className="nav__actions">
+          <div className="theme" ref={themePicker}>
+            <button className="nav__link theme__button" type="button" aria-label="Choose a colour theme" aria-expanded={themeOpen} onClick={() => setThemeOpen(value => !value)}><Palette size={18} aria-hidden="true" /><span>Theme</span></button>
+            {themeOpen && <div className="theme__panel" role="group" aria-label="Colour themes">{themes.map(theme => <button type="button" key={theme.id} aria-pressed={mode === theme.id} onClick={() => { onAppearanceChange(theme.id); setThemeOpen(false); }}><span className="theme__swatch" aria-hidden="true" style={{ '--sw-bg': theme.colors[0], '--sw-surface': theme.colors[1], '--sw-ink': theme.colors[2] }}><i /><i /><i /></span>{theme.name}</button>)}</div>}
+          </div>
+          <a className="btn btn--primary" href={archiveHref} onClick={toArchive}>Find your game</a>
+        </div>
+        <button className="nav__toggle" type="button" aria-expanded={menuOpen} aria-label={menuOpen ? 'Close menu' : 'Menu'} onClick={() => setMenuOpen(value => !value)}>
+          {menuOpen
+            ? <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+            : <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>}
+        </button>
+      </div>
     </header>
-    {collectionId ? <Suspense fallback={<main className="loading-state" role="status">Loading collection…</main>}><LiveAlbum key={collectionId} id={collectionId} onBack={() => navigateCollection()} /></Suspense> : <main className="live-main overflow-x-hidden w-full max-w-full">
-      <section className="live-intro" aria-labelledby="portfolio-title">
-        <div className="live-intro-layout live-width">
-          <div className="live-hero-copy">
-            <h1 id="portfolio-title" className="max-w-6xl w-full">Hold the game still.</h1>
-            <p className="live-intro-lead">Independent sports photography built around movement, pressure, and the quiet after the play.</p>
-            <div className="live-intro-actions">
-              <a className="live-primary" href={featured ? `?collection=${featured.id}` : '#collections'} onClick={featured ? event => openCollection(event, featured.id) : undefined}>{featured ? 'View the latest game' : 'Browse the archive'} <ArrowUpRight size={18} /></a>
-              <a className="live-secondary" href="#collections">Explore all work <ArrowDown size={18} /></a>
+    {collectionId
+      ? <Suspense fallback={<main className="collection-wait" role="status">Loading the game…</main>}><LiveAlbum key={collectionId} id={collectionId} onBack={() => navigateCollection()} /></Suspense>
+      : <main id="top">
+        <section className="hero hero--film" data-enter aria-labelledby="hero-h">
+          <div className="wrap"><div className="hero-text hero__in">
+            <div className="hero__media hero__fill">
+              <img src={photoUrl(hero.photo)} srcSet={wideSet(hero.photo)} sizes={wideSizes} alt={hero.alt} width="1920" height="1280" fetchPriority="high" style={{ '--ly-pos': '50% 40%', '--ly-pos-phone': '46% 50%' }} />
+              <div className="hero__over">
+                <div>
+                  <h1 id="hero-h">Sports photos from every game</h1>
+                  <p className="hero__lead">{archive ? `${albums.length} games and ${photoCount.toLocaleString('en-US')} photographs` : 'Soccer, field hockey, lacrosse and more'}, every original free to download.</p>
+                  <div className="btn-row">
+                    <a className="btn btn--primary" href="#collections">Find your game<Arrow /></a>
+                    {newest && <a className="btn btn--secondary" href={albumHref(newest.id)} onClick={event => openCollection(event, newest.id)}>Open {newest.name}</a>}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div></div>
+        </section>
+
+        <Chapters open={openCollection} />
+
+        <section className="section ground-surface" id="latest" aria-labelledby="latest-h">
+          <div className="wrap">
+            <div className="grid latest">
+              <div className="latest__text span-5">
+                <h2 id="latest-h">The latest games</h2>
+                <p className="muted">{isStaticSnapshot ? 'New games arrive within the hour.' : 'New games arrive within five minutes.'}</p>
+                <ul className="latest__list">{latest.slice(1).map(album => <li key={album.id}><a href={albumHref(album.id)} onClick={event => openCollection(event, album.id)}><span className="latest__name">{album.name}</span><span className="t-small muted">{album.category} · {album.photoCount} photos · {album.dateLabel || 'From the archive'}</span></a></li>)}</ul>
+              </div>
+              {latest[0] ? <a className="tile latest__lead span-7 start-6" href={albumHref(latest[0].id)} onClick={event => openCollection(event, latest[0].id)}>
+                <span className="tile__media"><Cover album={latest[0]} sizes="(max-width: 1023px) 100vw, 740px" /></span>
+                <span className="tile__head"><h3>{latest[0].name}</h3><span className="tile__price">{latest[0].photoCount} photos</span></span>
+                <span className="t-small muted">{latest[0].category} · {latest[0].dateLabel || 'From the archive'}</span>
+              </a> : <div className="tile latest__lead span-7 start-6" aria-hidden="true"><span className="tile__media" /></div>}
             </div>
           </div>
-          <div className="live-featured">{featured ? <a className="live-featured-link" href={`?collection=${featured.id}`} onClick={event => openCollection(event, featured.id)} aria-label={`View featured collection ${featured.name}`}>
-            <div className="live-featured-image"><Cover album={featured} eager /></div>
-            <div className="live-featured-caption"><strong>{featured.name}</strong><span>{featured.category}</span><span>{featured.dateLabel || 'From the archive'}</span></div>
-          </a> : <div className="live-featured-placeholder" role="status"><span>Loading the latest work</span></div>}</div>
+        </section>
+
+        <section className="section archive" id="collections" aria-labelledby="collections-h" aria-busy={busy}>
+          <div className="wrap">
+            <div className="section-head"><h2 id="collections-h">Every game, newest first. <span className="muted">{archive ? `${games}.` : 'Loading the archive.'}</span></h2></div>
+            <div className="archive__tools">
+              <div className="archive__field archive__field--search"><label htmlFor="archive-search">Search</label><span className="archive__search"><Search size={18} aria-hidden="true" /><input id="archive-search" type="search" placeholder="A sport, team or date" value={query} onChange={event => filter(setQuery, event.target.value)} /></span></div>
+              <div className="archive__field archive__sport"><label htmlFor="archive-sport">Sport</label><select id="archive-sport" value={category} onChange={event => filter(setCategory, event.target.value)}>{categories.map(item => <option key={item} value={item}>{item === 'All' ? 'All sports' : item}</option>)}</select></div>
+              <div className="archive__field archive__order"><label htmlFor="archive-order">Order</label><select id="archive-order" value={sort} onChange={event => filter(setSort, event.target.value)}><option value="source">Newest first</option><option value="oldest">Oldest first</option><option value="name">A to Z</option></select></div>
+            </div>
+            <div className="archive__chips" role="group" aria-label="Filter by sport">{categories.map(item => <button type="button" key={item} aria-pressed={category === item} onClick={() => filter(setCategory, item)}>{item === 'All' ? 'All sports' : item}</button>)}</div>
+            {error && <div className="archive__notice" role="alert"><p>{error} {archive ? 'The games already loaded stay open.' : 'The full archive is still on Zonerama.'}</p><a className="link" href={source} target="_blank" rel="noopener noreferrer">Open Zonerama</a></div>}
+            {(query || category !== 'All') && <p className="archive__count" role="status">{filtered.length} {filtered.length === 1 ? 'game' : 'games'} found <button type="button" onClick={() => { setQuery(''); setCategory('All'); setLimit(pageSize); }}>Clear filters <X size={16} aria-hidden="true" /></button></p>}
+            {!archive && busy
+              ? <div className="grid archive__grid" aria-hidden="true">{[1, 2, 3, 4, 5, 6, 7, 8].map(i => <div className="tile" key={i}><span className="tile__media" /></div>)}</div>
+              : <div className="grid archive__grid">{filtered.slice(0, limit).map(album => <a className="tile" key={album.id} href={albumHref(album.id)} onClick={event => openCollection(event, album.id)}>
+                <span className="tile__media"><Cover album={album} /></span>
+                <span className="tile__head"><h3>{album.name}</h3><span className="tile__price">{album.photoCount} photos</span></span>
+                <span className="t-small muted">{album.category} · {album.dateLabel || 'From the archive'}</span>
+              </a>)}</div>}
+            {archive && !filtered.length && <div className="archive__empty"><h3>{albums.length ? 'No game matches that search' : 'The first game is on its way'}</h3><p className="muted">{albums.length ? 'Try a sport, a month or a shorter word.' : 'Games appear here once they are published on Zonerama.'}</p></div>}
+            <div className="archive__foot">
+              {filtered.length > limit ? <button type="button" className="btn btn--secondary" onClick={() => setLimit(value => value + pageSize)}>Show {Math.min(pageSize, filtered.length - limit)} more games</button> : <span />}
+              <p className="t-small muted" role="status">{error ? 'Waiting to reconnect' : archive ? `${isStaticSnapshot ? 'Synced' : 'Live'} from Zonerama, updated ${new Date(archive.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Connecting to Zonerama'}
+                <button type="button" className="archive__refresh" onClick={load} disabled={busy} aria-label="Refresh the games"><RefreshCw size={16} className={busy ? 'is-spinning' : ''} aria-hidden="true" /></button></p>
+            </div>
+          </div>
+        </section>
+
+        <Approach />
+      </main>}
+    <footer className="footer closing footer--dark ground-inverse" id="contact" aria-labelledby="close-h">
+      <div className="wrap">
+        <div className="closing__cta close--type">
+          <div className="section-head"><h2 id="close-h">Your game is in here</h2><p className="t-small muted">{games}, every one free to download.</p></div>
+          <a className="btn btn--primary btn--xl" href={archiveHref} onClick={toArchive}>Find your game<Arrow /></a>
         </div>
-      </section>
-
-      {bento.length === 4 && <section className="live-interest" aria-labelledby="interest-title">
-        <div className="live-interest-heading live-width"><h2 id="interest-title">The game, from every angle.</h2><p>Four recent contact sheets. One live archive. Nothing staged.</p></div>
-        <div className="live-bento live-width">{bento.map((album, index) => <article className={`live-bento-card live-bento-card-${index + 1}`} key={album.id}><a href={`?collection=${album.id}`} onClick={event => openCollection(event, album.id)} aria-label={`View ${album.name}`}><div className="live-bento-image live-motion-image"><Cover album={album} /></div><div className="live-bento-copy"><h3>{album.name}</h3><p>{album.category}<span>{album.dateLabel || `${album.photoCount} photographs`}</span></p><ArrowUpRight size={20} aria-hidden="true" /></div></a></article>)}</div>
-      </section>}
-
-      {marqueeItems.length > 0 && <div className="live-marquee" aria-label={`Sports photographed: ${marqueeItems.join(', ')}`}><div className="live-marquee-track" aria-hidden="true">{[...marqueeItems, ...marqueeItems].map((item, index) => <span key={`${item}-${index}`}>{item}<i /></span>)}</div></div>}
-
-      {activeDispatch && <section className="live-dispatch live-width" aria-labelledby="dispatch-title">
-        <div className="live-dispatch-heading"><h2 id="dispatch-title">From the touchline</h2><div className="live-dispatch-controls"><button aria-label="Previous featured game" disabled={dispatches.length < 2} onClick={() => setDispatchIndex(index => (index - 1 + dispatches.length) % dispatches.length)}><ArrowLeft size={19} /></button><span>{safeDispatchIndex + 1} / {dispatches.length}</span><button aria-label="Next featured game" disabled={dispatches.length < 2} onClick={() => setDispatchIndex(index => (index + 1) % dispatches.length)}><ArrowRight size={19} /></button></div></div>
-        <div className="live-dispatch-stage"><div className="live-dispatch-image live-motion-image" key={activeDispatch.id}><Cover album={activeDispatch} /></div><div className="live-dispatch-copy"><h3>{activeDispatch.name}</h3><p>{activeDispatch.category} · {activeDispatch.photoCount} photographs · {activeDispatch.dateLabel || 'From the archive'}</p><a className="live-primary" href={`?collection=${activeDispatch.id}`} onClick={event => openCollection(event, activeDispatch.id)}>Open this collection <ArrowUpRight size={18} /></a></div></div>
-        <div className="live-dispatch-thumbs" aria-label="Choose a featured game">{dispatches.map((album, index) => <button key={album.id} className={index === safeDispatchIndex ? 'is-active' : ''} aria-label={`Show ${album.name}`} aria-pressed={index === safeDispatchIndex} onClick={() => setDispatchIndex(index)}><Cover album={album} decorative /></button>)}</div>
-      </section>}
-
-      <section id="collections" className="live-collections live-width" aria-labelledby="collections-title" aria-busy={busy}>
-        <div className="live-collection-title"><h2 id="collections-title">The live archive</h2><p className="live-totals">{archive ? `${albums.length} collections, ${photoCount.toLocaleString()} photographs` : 'Connecting to the archive'}</p></div>
-        <div className="live-toolbar">
-          <div className="live-search-sort"><label className="live-search"><Search size={20} /><input aria-label="Search collections" type="search" placeholder="Find an event or date" value={query} onChange={event => filter(setQuery, event.target.value)} /></label><select className="live-mobile-sport" aria-label="Filter by sport" value={category} onChange={event => filter(setCategory, event.target.value)}>{categories.map(item => <option key={item} value={item}>{item === 'All' ? 'All sports' : item}</option>)}</select><select aria-label="Sort collections" value={sort} onChange={event => filter(setSort, event.target.value)}><option value="source">Source order</option><option value="oldest">Oldest first</option><option value="name">A–Z</option></select></div>
-          <div className="live-tabs" aria-label="Filter by sport">{categories.map(item => <button key={item} aria-pressed={category === item} className={category === item ? 'active' : ''} onClick={() => filter(setCategory, item)}>{item === 'All' ? 'All collections' : item}</button>)}</div>
+        <div className="closing__links">
+          <div className="grid">
+            <div className="span-4"><a className="footer__mark" href={siteHome()} onClick={event => openCollection(event, '')} aria-label="302 Edits home"><span className="logo-mark" aria-hidden="true" /></a></div>
+            <div className="footer__col span-2 start-7"><h3>Browse</h3><a href={collectionId ? `${siteHome()}#latest` : '#latest'} onClick={toArchive}>Latest games</a><a href={archiveHref} onClick={toArchive}>All games</a></div>
+            <div className="footer__col span-2"><h3>About</h3><a href={collectionId ? `${siteHome()}#approach` : '#approach'} onClick={toArchive}>About 302 Edits</a><a href={collectionId ? `${siteHome()}#games` : '#games'} onClick={toArchive}>Selected frames</a></div>
+            <div className="footer__col span-2"><h3>Archive</h3><a href={source} target="_blank" rel="noopener noreferrer">Zonerama <ArrowUpRight size={14} aria-hidden="true" /></a></div>
+          </div>
+          <div className="footer__legal"><span>© {year} 302 Edits</span><span>Independent sports photography</span></div>
         </div>
-        {error && <div className="live-error" role="alert"><p>{error} {archive ? 'Your last loaded collections are still available.' : 'You can still visit the complete archive on Zonerama.'}</p><a href={source} target="_blank" rel="noopener noreferrer">Open Zonerama <ArrowUpRight size={18} /></a></div>}
-        {(query || category !== 'All') && <div className="live-result-count">{filtered.length} collections found<button onClick={() => { setQuery(''); setCategory('All'); setLimit(18); }}>Clear filters <X size={18} /></button></div>}
-        {!archive && busy ? <div className="live-grid" aria-label="Loading collections" aria-busy="true">{[1, 2, 3, 4, 5, 6].map(i => <div className="live-skeleton" key={i} />)}</div> : <div className="live-grid">{filtered.slice(0, limit).map((album, index) => <article key={album.id} className="live-card" data-reveal-delay={Math.min(index % 4, 3) * 45}><a href={`?collection=${album.id}`} onClick={event => openCollection(event, album.id)} aria-label={`View ${album.name}`}><div className="live-card-image"><Cover album={album} /><span className="live-card-arrow"><ArrowUpRight size={17} /></span></div><h3>{album.name}</h3><div className="live-card-meta"><span>{album.category}</span><span>{album.photoCount} photographs</span><span>{album.dateLabel || 'From the archive'}</span></div></a></article>)}</div>}
-        {archive && !filtered.length && <div className="live-empty"><h3>{albums.length ? 'No moments found.' : 'Your first collection awaits'}</h3><p>{albums.length ? 'Try a different event, date or sport.' : 'Public albums will appear here when they are added to Zonerama.'}</p></div>}
-        {filtered.length > limit && <div className="live-more"><span>Showing {Math.min(limit, filtered.length)} of {filtered.length} collections</span><button onClick={() => setLimit(value => value + 18)}>More from the archive <ArrowDown size={18} /></button></div>}
-        <div className="live-sync" role="status"><div><span>{error ? 'Waiting to reconnect' : archive ? (isStaticSnapshot ? 'Synced from Zonerama' : 'Live from Zonerama') : 'Connecting to Zonerama'}</span>{archive && <span>Updated {new Date(archive.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>}<span className="live-refresh-note">{isStaticSnapshot ? 'Published hourly' : 'Refreshes every 5 minutes'}</span></div><button onClick={load} disabled={busy} aria-label="Refresh collections"><RefreshCw size={18} className={busy ? 'live-spinning' : ''} />{busy ? 'Refreshing' : 'Refresh'}</button></div>
-      </section>
-      <section className="live-manifesto" aria-labelledby="approach-title"><div className="live-manifesto-inner live-width"><h2 id="approach-title">What the score cannot hold.</h2><p className="live-manifesto-statement" aria-label={manifesto}>{manifesto.split(' ').map((word, index) => <span className="live-manifesto-word" aria-hidden="true" key={`${word}-${index}`}>{word}{' '}</span>)}</p><div className="live-manifesto-foot"><p>The archive holds sport as it felt, not only how it finished.</p><a href={source} target="_blank" rel="noopener noreferrer">Enter the complete archive <ArrowUpRight size={17} /></a></div></div></section>
-    </main>}
-    <footer className="live-footer"><div className="live-footer-inner live-width"><div className="live-footer-cta"><h2>Keep the whole game.</h2><a className="live-primary" href={source} target="_blank" rel="noopener noreferrer">Open full archive <ArrowUpRight size={18} /></a></div><nav aria-label="Footer navigation"><a href={collectionId ? `${siteHome()}#collections` : '#collections'} onClick={event => { if (collectionId) openCollection(event, ''); }}>Search work</a><a href={source} target="_blank" rel="noopener noreferrer">Zonerama</a><button onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>Back to top <ArrowUp size={16} /></button></nav></div><div className="live-footer-meta live-width"><p>Independent sports photography. The moment stays.</p><span>302 Edits</span></div><a className="live-footer-name" href={siteHome()} onClick={event => openCollection(event, '')} aria-label="302 Edits home">302 Edits</a></footer>
-  </div>;
+      </div>
+    </footer>
+  </>;
 }

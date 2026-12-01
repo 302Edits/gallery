@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 const Gallery = lazy(() => import('./components/Gallery'));
-import LiveArchive from './components/LiveArchive';
+const LiveArchive = lazy(() => import('./components/LiveArchive'));
 const studio = new URLSearchParams(window.location.search).has('studio') || new URLSearchParams(window.location.search).has('album');
 import { getSession, subscribeSession } from './utils/api.js';
 
@@ -13,7 +13,7 @@ function initialAppearance() {
     if (studio && ['light', 'dark', 'system'].includes(saved)) return saved;
     if (!studio && publicAppearances.includes(saved)) return saved;
     if (!studio && saved === 'light') return 'sage';
-    if (!studio && saved === 'dark') return 'carbon';
+    if (!studio && saved === 'dark') return 'forest';
   } catch { /* Browsing remains available when storage is disabled. */ }
   return 'system';
 }
@@ -25,7 +25,7 @@ export default function App() {
   const [sessionError, setSessionError] = useState('');
   const mode = studio
     ? appearance === 'system' ? (systemDark ? 'dark' : 'light') : appearance
-    : appearance === 'system' ? (systemDark ? 'carbon' : 'sage') : appearance;
+    : appearance === 'system' ? (systemDark ? 'forest' : 'sage') : appearance;
 
   useEffect(() => {
     const query = window.matchMedia('(prefers-color-scheme: dark)');
@@ -36,7 +36,7 @@ export default function App() {
 
   useEffect(() => {
     const dark = ['dark', 'midnight', 'carbon', 'forest'].includes(mode);
-    document.querySelector('meta[name="theme-color"]').content = dark ? '#242424' : '#edf1ec';
+    document.querySelector('meta[name="theme-color"]').content = studio ? (dark ? '#242424' : '#edf1ec') : getComputedStyle(document.documentElement).getPropertyValue('--p-bg').trim() || '#ecebe7';
   }, [mode]);
 
   useEffect(() => {
@@ -55,7 +55,7 @@ export default function App() {
     try { localStorage.setItem(appearanceKey, value); } catch { /* Optional persistence. */ }
   }
 
-  if (!studio) return <LiveArchive mode={mode} onAppearanceChange={changeAppearance} />;
+  if (!studio) return <Suspense fallback={null}><LiveArchive mode={mode} onAppearanceChange={changeAppearance} /></Suspense>;
 
   return <Suspense fallback={<div className="loading-state" role="status">Loading studio…</div>}><Gallery admin={session.admin} sessionError={sessionError} mode={mode}
     appearance={appearance} onAppearanceChange={changeAppearance} /></Suspense>;

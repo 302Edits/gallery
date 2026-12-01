@@ -7,7 +7,7 @@ async function mock(page, downloadable=true) {
 }
 test('collection opens internally, adapts without cropping and loads further photographs',async({page})=>{
   await mock(page);await page.goto('/');
-  await page.locator('.live-card a').click();
+  await page.locator('#collections a.tile').click();
   await expect(page).toHaveURL(/collection=123/);
   await expect(page.getByRole('heading',{name:collection.name,exact:true})).toBeVisible();
   await expect(page.locator('.collection-frame').first()).toBeVisible();
@@ -17,11 +17,11 @@ test('collection opens internally, adapts without cropping and loads further pho
     const image=page.locator('.collection-open img').first();
     expect(await image.evaluate(img=>getComputedStyle(img).objectFit)).toBe('contain');
   }
-  await page.getByRole('button',{name:'Compact photo layout'}).click();
-  await expect(page.getByRole('button',{name:'Compact photo layout'})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'Compact layout'}).click();
+  await expect(page.getByRole('button',{name:'Compact layout'})).toHaveAttribute('aria-pressed','true');
   for(let i=0;i<4;i++) await page.locator('.collection-end').scrollIntoViewIfNeeded();
   await expect(page.locator('.collection-frame')).toHaveCount(80);
-  await page.goBack();await expect(page.locator('.live-card')).toHaveCount(1);
+  await page.goBack();await expect(page.locator('#collections a.tile')).toHaveCount(1);
   await page.goForward();await expect(page.locator('.collection-frame').first()).toBeVisible();
 });
 test('expanded viewer navigates, zooms, downloads and restores focus',async({page})=>{
@@ -76,9 +76,9 @@ test('phone controls stay thumb-sized in both themes and the viewer fits portrai
     for (const width of [320, 390, 600]) {
       await page.setViewportSize({ width, height: 844 });
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const controls = await page.locator('.collection-share, .collection-toolbar button, .collection-frame-download').evaluateAll(elements => elements.filter(e => e.getClientRects().length).map(e => ({ width: e.getBoundingClientRect().width, height: e.getBoundingClientRect().height })));
+      const controls = await page.locator('.collection .btn-row .btn, .photos__tools button, .collection-frame-download').evaluateAll(elements => elements.filter(e => e.getClientRects().length).map(e => ({ width: e.getBoundingClientRect().width, height: e.getBoundingClientRect().height })));
       for (const control of controls) { expect(Math.round(control.width * 100) / 100).toBeGreaterThanOrEqual(44); expect(Math.round(control.height * 100) / 100).toBeGreaterThanOrEqual(44); }
-      expect(await page.locator('.collection-details').evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+      expect(await page.locator('.collection .hero__lead').evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
     }
   }
   await page.getByRole('button', { name: 'Maximize photograph 1', exact: true }).click();
@@ -115,7 +115,7 @@ test('Instagram save options preserve the photo and offer a same-tab original', 
   await expect(download).toBeFocused();
   await expect(page.locator('.collection-viewer')).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'All collections', exact: true }).first().click();
+  await page.getByRole('button', { name: 'All games', exact: true }).first().click();
   await expect(page).not.toHaveURL(/photo=/);
 });
 
